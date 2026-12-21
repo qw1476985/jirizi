@@ -193,7 +193,7 @@ object Store {
         return mutableListOf(
             Event(now, "元旦", LocalDate.of(2027, 1, 1), Repeat.YEARLY, "生活", pinned = true),
             Event(now + 1, "春节", LocalDate.of(2027, 2, 6), Repeat.YEARLY, "生活", lunar = true, theme = 2),
-            Event(now + 2, "开始用记日子", LocalDate.now(), Repeat.NONE, "纪念日"),
+            Event(now + 2, "开始用拾光", LocalDate.now(), Repeat.NONE, "纪念日"),
         )
     }
 }

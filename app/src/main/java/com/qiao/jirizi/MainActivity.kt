@@ -187,7 +187,7 @@ fun HomeScreen(
             if (top == null) {
                 item {
                     Text(
-                        "这里还空着\n点右下角 + 记下第一个重要的日子",
+                        "拾光——把重要的日子，一一拾起\n点右下角 + 记下第一个",
                         color = Gray, modifier = Modifier.fillMaxWidth().padding(top = 80.dp),
                         textAlign = TextAlign.Center, lineHeight = 22.sp
                     )
@@ -227,7 +227,10 @@ private fun TodayHeader(today: LocalDate, count: Int) {
             Text("${today.monthValue}月${today.dayOfMonth}日", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
             Text("$week · 农历${today.lunarText()}", fontSize = 13.sp, color = Gray)
         }
-        Text("记日子 · $count", fontSize = 13.sp, color = Gray, modifier = Modifier.padding(bottom = 4.dp))
+        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(bottom = 4.dp)) {
+            Text("拾光", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(BLUE))
+            Text("把重要的日子，一一拾起", fontSize = 11.sp, color = Gray)
+        }
     }
 }
 

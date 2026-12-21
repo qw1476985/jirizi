@@ -106,7 +106,7 @@ class DaysWidget : AppWidgetProvider() {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             if (e == null) {
-                v.setTextViewText(R.id.w_title, "记日子")
+                v.setTextViewText(R.id.w_title, "拾光")
                 v.setTextViewText(R.id.w_num, "+")
                 v.setTextViewText(R.id.w_unit, "")
                 v.setTextViewText(R.id.w_date, "点我添加")
