@@ -13,6 +13,7 @@ import android.os.Build
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 /** 提醒：每个事件在 (目标日 - 提前天数) 的 09:00 推送一次；只定最近的一个闹钟，响了再定下一个 */
 object Reminders {
@@ -20,13 +21,19 @@ object Reminders {
     private const val PREF = "reminders"
     private val AT: LocalTime = LocalTime.of(9, 0)
 
+    /** 提醒针对的日子：未来的日子本身；已过去的纪念日则是下一个周年 / 里程碑 */
+    private fun goal(e: Event, today: LocalDate): Pair<LocalDate, String> {
+        val m = e.nextMilestone(today)
+        return if (m != null) m.date to m.label else e.target(today) to ""
+    }
+
     private fun fireDate(e: Event, today: LocalDate): LocalDate? {
         if (e.remind < 0) return null
-        val d = e.target(today).minusDays(e.remind.toLong())
+        val d = goal(e, today).first.minusDays(e.remind.toLong())
         return if (d.isBefore(today)) null else d
     }
 
-    private fun key(e: Event, today: LocalDate) = "${e.id}@${e.target(today)}"
+    private fun key(e: Event, today: LocalDate) = "${e.id}@${goal(e, today).first}"
 
     private fun pending(ctx: Context): PendingIntent = PendingIntent.getBroadcast(
         ctx, 7, Intent(ctx, ReminderReceiver::class.java),
@@ -82,8 +89,10 @@ object Reminders {
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
-        val n = e.days(today)
-        val text = if (n == 0L) "就是今天！" else "还有 $n 天（${e.target(today).cn()}）"
+        val (d, label) = goal(e, today)
+        val n = ChronoUnit.DAYS.between(today, d)
+        val what = if (label.isEmpty()) "" else "$label "
+        val text = if (n == 0L) "今天就是${what.trim().ifEmpty { "这一天" }}！" else "${what}还有 $n 天（${d.cn()}）"
         val open = PendingIntent.getActivity(
             ctx, e.id.toInt(),
             Intent(ctx, MainActivity::class.java)

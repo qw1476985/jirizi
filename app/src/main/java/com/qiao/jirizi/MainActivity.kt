@@ -12,6 +12,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,6 +35,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -122,7 +128,7 @@ fun App(openId: MutableState<Long?>) {
                     e,
                     onBack = { screen = Screen.Home },
                     onEdit = { screen = Screen.Edit(e.id) },
-                    onDelete = { events.removeAll { it.id == e.id }; persist(); screen = Screen.Home },
+                    onDelete = { BgImage.delete(e.bg); events.removeAll { it.id == e.id }; persist(); screen = Screen.Home },
                     onPin = {
                         val pin = !e.pinned
                         for (i in events.indices) {
@@ -188,15 +194,16 @@ fun HomeScreen(
                 }
             } else {
                 item {
-                    val t = themeOf(top.theme)
-                    Box(
+                    Backdrop(
+                        top,
                         Modifier.fillMaxWidth().padding(top = 4.dp)
                             .shadow(8.dp, RoundedCornerShape(22.dp))
                             .clip(RoundedCornerShape(22.dp))
-                            .themed(t)
-                            .padding(horizontal = 36.dp, vertical = 26.dp),
-                        contentAlignment = Alignment.Center
-                    ) { BigCard(top, 0, Modifier.fillMaxWidth()) { onOpen(top) } }
+                    ) {
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 36.dp, vertical = 26.dp), contentAlignment = Alignment.Center) {
+                            BigCard(top, 0, Modifier.fillMaxWidth()) { onOpen(top) }
+                        }
+                    }
                 }
                 if (rest.isNotEmpty()) item {
                     Text("全部日子", color = Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
@@ -245,12 +252,13 @@ private fun BookChip(text: String, selected: Boolean, onClick: () -> Unit) {
 fun BigCard(e: Event, mode: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val today = LocalDate.now()
     val color = Color(if (e.isFuture(today)) BLUE else ORANGE)
-    val (num, unit) = e.formatted(mode, today)
+    val segs = e.segments(mode, today)
+    val glass = e.bg != null
     Column(
         modifier
             .shadow(10.dp, RoundedCornerShape(16.dp))
             .clip(RoundedCornerShape(16.dp))
-            .background(Color.White)
+            .background(if (glass) Color(0xD9FFFFFF) else Color.White)
             .clickable { onClick() }
     ) {
         Text(
@@ -258,13 +266,21 @@ fun BigCard(e: Event, mode: Int, modifier: Modifier = Modifier, onClick: () -> U
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().background(color).padding(vertical = 12.dp, horizontal = 10.dp)
         )
+        // 数字大、单位小；字符多了就整体缩小，永远一行
+        val chars = segs.sumOf { it.first.length } + (if (segs.size == 1 && mode == 0) 0 else segs.sumOf { it.second.length })
+        val big = when {
+            chars <= 4 -> 80; chars <= 6 -> 62; chars <= 8 -> 50; chars <= 10 -> 42; else -> 34
+        }
         Row(
-            Modifier.fillMaxWidth().padding(vertical = 26.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 26.dp),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.Bottom
         ) {
-            Text(num, color = Ink, fontSize = if (num.length > 6) 44.sp else 80.sp, fontWeight = FontWeight.Black)
-            if (unit.isNotEmpty() && !(mode == 0 && unit == "天")) {
-                Text(unit, color = Ink, fontSize = 26.sp, modifier = Modifier.padding(start = 4.dp, bottom = 14.dp))
+            segs.forEach { (n, u) ->
+                Text(n, color = Ink, fontSize = big.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false, lineHeight = (big + 4).sp)
+                if (!(segs.size == 1 && mode == 0)) {
+                    Text(u, color = Ink, fontSize = (big * 0.36f).sp, maxLines = 1, softWrap = false,
+                        modifier = Modifier.padding(start = 2.dp, end = 4.dp, bottom = (big * 0.16f).dp))
+                }
             }
         }
         val label = if (e.isFuture(today)) "目标日" else "起始日"
@@ -277,8 +293,22 @@ fun BigCard(e: Event, mode: Int, modifier: Modifier = Modifier, onClick: () -> U
         Text(
             "$label: ${t.cn()}$extra", color = Gray, fontSize = 12.sp,
             textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().background(Color(0xFFF4F4F4)).padding(vertical = 10.dp)
+            modifier = Modifier.fillMaxWidth().background(if (glass) Color(0x14000000) else Color(0xFFF4F4F4)).padding(vertical = 10.dp)
         )
+    }
+}
+
+/** 主题背景或相册图片（加一层淡淡的遮罩让卡片更突出） */
+@Composable
+fun Backdrop(e: Event, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+    val img by rememberBg(e.bg)
+    val t = themeOf(e.theme)
+    Box(if (img == null) modifier.themed(t) else modifier.background(Color(0xFF222222))) {
+        img?.let {
+            Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+            Box(Modifier.matchParentSize().background(Color(0x26000000)))
+        }
+        content()
     }
 }
 
@@ -300,8 +330,10 @@ fun EventRow(e: Event, onClick: () -> Unit) {
         Box(Modifier.fillMaxHeight().width(6.dp).themed(t))
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(e.headline(today), color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val ms = e.nextMilestone(today)
             Text(
-                e.target(today).cn() + (if (e.remind >= 0) " · 🔔" else ""),
+                (if (ms != null) "${ms.label}还有 ${ChronoUnit.DAYS.between(today, ms.date)} 天" else e.target(today).cn()) +
+                    (if (e.remind >= 0) " · 🔔" else ""),
                 color = Gray, fontSize = 11.sp, maxLines = 1
             )
         }
@@ -321,11 +353,12 @@ fun DetailScreen(e: Event, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () 
     var mode by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf(false) }
     val t = themeOf(e.theme)
-    val fg = if (t.dark) Color.White else Ink
-    val sub = if (t.dark) Color(0xCCFFFFFF) else Color(0xFF777777)
+    val dark = t.dark || e.bg != null
+    val fg = if (dark) Color.White else Ink
+    val sub = if (dark) Color(0xDDFFFFFF) else Color(0xFF777777)
     val today = LocalDate.now()
 
-    Box(Modifier.fillMaxSize().themed(t)) {
+    Backdrop(e, Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "返回", tint = fg) }
@@ -351,6 +384,15 @@ fun DetailScreen(e: Event, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () 
                 if (extra.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     Text(extra, color = fg, fontSize = 15.sp, textAlign = TextAlign.Center, lineHeight = 22.sp)
+                }
+                e.nextMilestone(today)?.let { ms ->
+                    val left = ChronoUnit.DAYS.between(today, ms.date)
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        if (left == 0L) "🎉 今天是 ${ms.label}！" else "下一个：${ms.label} · 还有 $left 天\n${ms.date.cn()}",
+                        color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, lineHeight = 22.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0x22000000)).padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
                 }
                 if (e.remind >= 0) {
                     Spacer(Modifier.height(6.dp))
@@ -395,6 +437,14 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
     var pinned by remember { mutableStateOf(initial?.pinned ?: false) }
     var remind by remember { mutableIntStateOf(initial?.remind ?: -1) }
     var theme by remember { mutableIntStateOf(initial?.theme ?: 0) }
+    var bg by remember { mutableStateOf(initial?.bg) }
+    val scope = rememberCoroutineScope()
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            val path = withContext(Dispatchers.IO) { BgImage.save(ctx, uri) }
+            if (path != null) bg = path
+        }
+    }
     var showPicker by remember { mutableStateOf(false) }
     val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -407,7 +457,7 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
                 id = initial?.id ?: System.currentTimeMillis(),
                 title = title.trim(), date = date, repeat = repeat,
                 book = book.trim().ifEmpty { "生活" }, pinned = pinned,
-                lunar = lunar && repeat == Repeat.YEARLY, remind = remind, theme = theme
+                lunar = lunar && repeat == Repeat.YEARLY, remind = remind, theme = theme, bg = bg
             )
         )
     }
@@ -453,11 +503,32 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
                     })
                 }
             }
-            Section("提醒（09:00 推送）") {
+            Section("提醒（09:00 推送；纪念日会提醒下一个周年 / 100 天这类里程碑）") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     REMIND_OPTIONS.forEach { (v, label) ->
                         FilterChip(selected = remind == v, onClick = { remind = v }, label = { Text(label) })
                     }
+                }
+            }
+            Section("卡片背景") {
+                val preview by rememberBg(bg)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFEEEEEE))
+                            .clickable {
+                                pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val p = preview
+                        if (p != null) Image(p, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                        else Text("＋", fontSize = 28.sp, color = Gray)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(if (bg == null) "从相册选一张图当背景" else "已用相册图片", fontSize = 15.sp)
+                        Text("没选图片时用下面的主题", fontSize = 12.sp, color = Gray)
+                    }
+                    if (bg != null) TextButton(onClick = { bg = null }) { Text("移除") }
                 }
             }
             Section("卡片主题") {

@@ -24,6 +24,8 @@ data class Event(
     val remind: Int = -1,
     /** 卡片主题，见 Themes */
     val theme: Int = 0,
+    /** 从相册选的背景图（App 私有目录里的文件路径），为空用主题 */
+    val bg: String? = null,
 )
 
 val REMIND_OPTIONS = listOf(-1 to "不提醒", 0 to "当天", 1 to "提前1天", 3 to "提前3天", 7 to "提前7天")
@@ -96,31 +98,53 @@ fun Event.headline(today: LocalDate = LocalDate.now()): String {
     }
 }
 
-/** mode: 0 天, 1 周, 2 月, 3 年 */
-fun Event.formatted(mode: Int, today: LocalDate = LocalDate.now()): Pair<String, String> {
-    val d = days(today)
-    val n = kotlin.math.abs(d)
-    if (mode == 0 || n == 0L) return n.toString() to "天"
+/** 一段数字 + 单位，例如 ("2","个月") */
+typealias Seg = Pair<String, String>
+
+/** mode: 0 天, 1 周, 2 月, 3 年；返回分段，跳过为 0 的部分 */
+fun Event.segments(mode: Int, today: LocalDate = LocalDate.now()): List<Seg> {
+    val n = kotlin.math.abs(days(today))
+    if (mode == 0 || n == 0L) return listOf(n.toString() to "天")
     val t = target(today)
     val (a, b) = if (t.isBefore(today)) t to today else today to t
     val p = Period.between(a, b)
-    return when (mode) {
-        1 -> {
-            val w = n / 7; val r = n % 7
-            if (r == 0L) "$w" to "周" else "${w}周${r}" to "天"
-        }
+    val out = mutableListOf<Seg>()
+    when (mode) {
+        1 -> { if (n / 7 > 0) out += (n / 7).toString() to "周"; if (n % 7 > 0) out += (n % 7).toString() to "天" }
         2 -> {
             val m = p.years * 12L + p.months
-            if (p.days == 0) "$m" to "个月" else "${m}个月${p.days}" to "天"
+            if (m > 0) out += m.toString() to "个月"
+            if (p.days > 0) out += p.days.toString() to "天"
         }
         else -> {
-            val sb = StringBuilder()
-            if (p.years > 0) sb.append("${p.years}年")
-            if (p.months > 0) sb.append("${p.months}个月")
-            if (p.days > 0 || sb.isEmpty()) sb.append("${p.days}") else return sb.toString() to ""
-            sb.toString() to "天"
+            if (p.years > 0) out += p.years.toString() to "年"
+            if (p.months > 0) out += p.months.toString() to "个月"
+            if (p.days > 0) out += p.days.toString() to "天"
         }
     }
+    return out.ifEmpty { listOf(n.toString() to "天") }
+}
+
+fun Event.formatted(mode: Int, today: LocalDate = LocalDate.now()): Pair<String, String> {
+    val seg = segments(mode, today)
+    return if (seg.size == 1) seg[0] else seg.joinToString("") { it.first + it.second } to ""
+}
+
+/** 纪念日里程碑：过去的、不重复的日子 → 下一个 N 周年 或 100/200/520/1000… 天 */
+data class Milestone(val label: String, val date: LocalDate)
+
+private val SPECIAL_DAYS = listOf(100L, 200L, 300L, 365L, 500L, 520L, 666L, 888L, 999L, 1000L, 1314L) +
+    (2..50).map { it * 1000L }
+
+fun Event.nextMilestone(today: LocalDate = LocalDate.now()): Milestone? {
+    if (repeat != Repeat.NONE || date.isAfter(today)) return null
+    // 第 N 天：起始日当天算第 1 天
+    val dayN = ChronoUnit.DAYS.between(date, today) + 1
+    val special = SPECIAL_DAYS.firstOrNull { it >= dayN }?.let { Milestone("第 $it 天", date.plusDays(it - 1)) }
+    var y = 1L
+    while (date.plusYears(y).isBefore(today)) y++
+    val anniv = Milestone("$y 周年", date.plusYears(y))
+    return listOfNotNull(special, anniv).minByOrNull { it.date }
 }
 
 object Store {
@@ -144,6 +168,7 @@ object Store {
                 lunar = o.optBoolean("lunar", false),
                 remind = o.optInt("remind", -1),
                 theme = o.optInt("theme", 0),
+                bg = o.optString("bg", "").ifEmpty { null },
             )
         }
         return out
@@ -155,7 +180,7 @@ object Store {
             arr.put(JSONObject().apply {
                 put("id", it.id); put("title", it.title); put("date", it.date.toEpochDay())
                 put("repeat", it.repeat.name); put("book", it.book); put("pinned", it.pinned)
-                put("lunar", it.lunar); put("remind", it.remind); put("theme", it.theme)
+                put("lunar", it.lunar); put("remind", it.remind); put("theme", it.theme); put("bg", it.bg ?: "")
             })
         }
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
