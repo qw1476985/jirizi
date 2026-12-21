@@ -4,7 +4,7 @@ permissions:
   contents: write
 jobs:
   run:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -18,11 +18,13 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 33
+          api-level: 31
           target: google_apis
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: bash ci/smoke.sh
       - name: publish shots
         if: always()
@@ -30,5 +32,5 @@ jobs:
           mkdir -p pub && cp -r shots/* pub/ 2>/dev/null || true
           cd pub && git init -q -b shots
           git config user.name "github-actions" && git config user.email "actions@github.com"
-          git add -A && git commit -qm "shots ${GITHUB_SHA::7}" || true
+          touch .keep && git add -A && git commit -qm "shots ${GITHUB_SHA::7}" || true
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" shots

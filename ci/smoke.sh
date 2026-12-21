@@ -2,7 +2,6 @@
 set -x
 OUT=shots; mkdir -p $OUT
 adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb shell pm grant com.qiao.jirizi android.permission.POST_NOTIFICATIONS || true
 adb logcat -c
 adb shell am start -n com.qiao.jirizi/.MainActivity
 sleep 6
