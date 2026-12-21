@@ -1,16 +1,26 @@
 package com.qiao.jirizi
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -23,16 +33,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
-private val Bg = Color(0xFFF5F6F8)
 private val Ink = Color(0xFF333333)
 private val Gray = Color(0xFF999999)
+private val Paper = THEMES[0]
 
 sealed class Screen {
     object Home : Screen()
@@ -41,12 +53,17 @@ sealed class Screen {
 }
 
 class MainActivity : ComponentActivity() {
-    /** 从小部件点进来时要打开的事件 */
+    /** 从小部件 / 通知点进来时要打开的事件 */
     private val openId = mutableStateOf<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
         readIntent(intent)
+        Reminders.schedule(this)
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(primary = Color(BLUE), secondary = Color(ORANGE))
@@ -54,26 +71,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(intent: android.content.Intent) {
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         readIntent(intent)
-    }
-
-    private fun readIntent(i: android.content.Intent?) {
-        val id = i?.getLongExtra(DaysWidget.EXTRA_EVENT_ID, -1L) ?: -1L
-        if (id != -1L) openId.value = id
     }
 
     override fun onResume() {
         super.onResume()
         DaysWidget.updateAll(this)
     }
+
+    private fun readIntent(i: Intent?) {
+        val id = i?.getLongExtra(DaysWidget.EXTRA_EVENT_ID, -1L) ?: -1L
+        if (id != -1L) openId.value = id
+    }
 }
 
 @Composable
 fun App(openId: MutableState<Long?>) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val ctx = LocalContext.current
     val events = remember { mutableStateListOf<Event>().apply { addAll(Store.load(ctx)) } }
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     var book by remember { mutableStateOf("全部") }
@@ -97,7 +114,9 @@ fun App(openId: MutableState<Long?>) {
         )
         is Screen.Detail -> {
             val e = events.firstOrNull { it.id == s.id }
-            if (e == null) { screen = Screen.Home } else {
+            if (e == null) {
+                LaunchedEffect(Unit) { screen = Screen.Home }
+            } else {
                 BackHandler { screen = Screen.Home }
                 DetailScreen(
                     e,
@@ -134,7 +153,8 @@ fun App(openId: MutableState<Long?>) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+// ------------------------------------------------------------------ 首页
+
 @Composable
 fun HomeScreen(
     events: List<Event>, book: String, onBook: (String) -> Unit,
@@ -142,63 +162,84 @@ fun HomeScreen(
 ) {
     val today = LocalDate.now()
     val books = listOf("全部") + events.map { it.book }.distinct()
-    val shown = (if (book == "全部") events else events.filter { it.book == book })
+    val shown = if (book == "全部") events else events.filter { it.book == book }
     val top = shown.topEvent(today)
     val rest = shown.sortedForDisplay(today).filter { it.id != top?.id }
-    var mode by remember { mutableIntStateOf(0) }
 
-    Scaffold(
-        containerColor = Bg,
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = { Text("记日子 · ${today.cn()}", fontSize = 17.sp) },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Bg)
-            )
-        },
-        floatingActionButton = {
-            FloatingActionButton(onClick = onAdd, containerColor = Color(ORANGE), contentColor = Color.White) {
-                Icon(Icons.Filled.Add, contentDescription = "添加")
-            }
-        }
-    ) { pad ->
+    Box(Modifier.fillMaxSize().themed(Paper)) {
         LazyColumn(
-            modifier = Modifier.padding(pad).fillMaxSize(),
-            contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 96.dp),
+            modifier = Modifier.fillMaxSize().statusBarsPadding(),
+            contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 110.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item { TodayHeader(today, events.size) }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(books) { b ->
-                        FilterChip(selected = b == book, onClick = { onBook(b) }, label = { Text(b) })
-                    }
+                    items(books) { b -> BookChip(b, b == book) { onBook(b) } }
                 }
             }
             if (top == null) {
                 item {
                     Text(
-                        "这里还空着，点右下角 + 记下第一个重要的日子",
+                        "这里还空着\n点右下角 + 记下第一个重要的日子",
                         color = Gray, modifier = Modifier.fillMaxWidth().padding(top = 80.dp),
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center, lineHeight = 22.sp
                     )
                 }
             } else {
                 item {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-                        BigCard(top, mode, Modifier.fillMaxWidth(0.82f)) { onOpen(top) }
-                    }
+                    val t = themeOf(top.theme)
+                    Box(
+                        Modifier.fillMaxWidth().padding(top = 4.dp)
+                            .shadow(8.dp, RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(22.dp))
+                            .themed(t)
+                            .padding(horizontal = 36.dp, vertical = 26.dp),
+                        contentAlignment = Alignment.Center
+                    ) { BigCard(top, 0, Modifier.fillMaxWidth()) { onOpen(top) } }
                 }
-                item {
-                    Text(
-                        "轻触大卡片看详情 · 进详情后轻触数字切换 天/周/月/年",
-                        color = Gray, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(),
-                        textAlign = TextAlign.Center
-                    )
+                if (rest.isNotEmpty()) item {
+                    Text("全部日子", color = Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
                 }
             }
             items(rest, key = { it.id }) { e -> EventRow(e) { onOpen(e) } }
         }
+        FloatingActionButton(
+            onClick = onAdd, containerColor = Color(ORANGE), contentColor = Color.White,
+            shape = CircleShape,
+            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(24.dp)
+        ) { Icon(Icons.Filled.Add, contentDescription = "添加") }
     }
 }
+
+@Composable
+private fun TodayHeader(today: LocalDate, count: Int) {
+    val week = today.cn().substringAfter(' ')
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
+        Column(Modifier.weight(1f)) {
+            Text("${today.monthValue}月${today.dayOfMonth}日", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Text("$week · 农历${today.lunarText()}", fontSize = 13.sp, color = Gray)
+        }
+        Text("记日子 · $count", fontSize = 13.sp, color = Gray, modifier = Modifier.padding(bottom = 4.dp))
+    }
+}
+
+@Composable
+private fun BookChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text,
+        color = if (selected) Color.White else Ink,
+        fontSize = 14.sp,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) Color(BLUE) else Color.White)
+            .border(1.dp, if (selected) Color(BLUE) else Color(0x22000000), RoundedCornerShape(50))
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    )
+}
+
+// ------------------------------------------------------------------ 卡片
 
 @Composable
 fun BigCard(e: Event, mode: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -207,31 +248,36 @@ fun BigCard(e: Event, mode: Int, modifier: Modifier = Modifier, onClick: () -> U
     val (num, unit) = e.formatted(mode, today)
     Column(
         modifier
-            .shadow(6.dp, RoundedCornerShape(14.dp))
-            .clip(RoundedCornerShape(14.dp))
+            .shadow(10.dp, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(Color.White)
             .clickable { onClick() }
     ) {
         Text(
-            e.headline(today), color = Color.White, fontSize = 20.sp,
+            e.headline(today), color = Color.White, fontSize = 19.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().background(color).padding(vertical = 12.dp, horizontal = 10.dp)
         )
         Row(
-            Modifier.fillMaxWidth().padding(vertical = 30.dp),
+            Modifier.fillMaxWidth().padding(vertical = 26.dp),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.Bottom
         ) {
-            Text(num, color = Ink, fontSize = if (num.length > 6) 44.sp else 76.sp, fontWeight = FontWeight.Bold)
+            Text(num, color = Ink, fontSize = if (num.length > 6) 44.sp else 80.sp, fontWeight = FontWeight.Black)
             if (unit.isNotEmpty() && !(mode == 0 && unit == "天")) {
-                Text(unit, color = Ink, fontSize = 26.sp, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
+                Text(unit, color = Ink, fontSize = 26.sp, modifier = Modifier.padding(start = 4.dp, bottom = 14.dp))
             }
         }
         val label = if (e.isFuture(today)) "目标日" else "起始日"
-        val repeatTxt = if (e.repeat == Repeat.NONE) "" else " · ${e.repeat.label}"
+        val t = e.target(today)
+        val extra = when {
+            e.lunar && e.repeat == Repeat.YEARLY -> " · 农历${t.lunarText()}"
+            e.repeat != Repeat.NONE -> " · ${e.repeat.label}"
+            else -> ""
+        }
         Text(
-            "$label: ${e.target(today).cn()}$repeatTxt", color = Gray, fontSize = 13.sp,
+            "$label: ${t.cn()}$extra", color = Gray, fontSize = 12.sp,
             textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().background(Color(0xFFF3F3F3)).padding(vertical = 10.dp)
+            modifier = Modifier.fillMaxWidth().background(Color(0xFFF4F4F4)).padding(vertical = 10.dp)
         )
     }
 }
@@ -242,71 +288,85 @@ fun EventRow(e: Event, onClick: () -> Unit) {
     val fut = e.isFuture(today)
     val main = Color(if (fut) BLUE else ORANGE)
     val dark = Color(if (fut) BLUE_DARK else ORANGE_DARK)
+    val t = themeOf(e.theme)
     Row(
-        Modifier.fillMaxWidth().height(52.dp)
-            .shadow(2.dp, RoundedCornerShape(8.dp))
-            .clip(RoundedCornerShape(8.dp))
+        Modifier.fillMaxWidth().height(56.dp)
+            .shadow(3.dp, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(Color.White)
             .clickable { onClick() },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            e.headline(today), color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(horizontal = 14.dp)
-        )
-        Box(Modifier.fillMaxHeight().width(86.dp).background(main), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxHeight().width(6.dp).themed(t))
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(e.headline(today), color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                e.target(today).cn() + (if (e.remind >= 0) " · 🔔" else ""),
+                color = Gray, fontSize = 11.sp, maxLines = 1
+            )
+        }
+        Box(Modifier.fillMaxHeight().width(84.dp).background(main), contentAlignment = Alignment.Center) {
             Text(kotlin.math.abs(e.days(today)).toString(), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         }
-        Box(Modifier.fillMaxHeight().width(42.dp).background(dark), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxHeight().width(40.dp).background(dark), contentAlignment = Alignment.Center) {
             Text("天", color = Color.White, fontSize = 15.sp)
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+// ------------------------------------------------------------------ 详情
+
 @Composable
 fun DetailScreen(e: Event, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit, onPin: () -> Unit) {
     var mode by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf(false) }
-    Scaffold(
-        containerColor = Bg,
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = { Text(e.book) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "返回") } },
-                actions = { TextButton(onClick = onEdit) { Text("编辑") } },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Bg)
-            )
-        }
-    ) { pad ->
-        Column(
-            Modifier.padding(pad).fillMaxSize().padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Spacer(Modifier.height(24.dp))
-            BigCard(e, mode, Modifier.fillMaxWidth()) { mode = (mode + 1) % 4 }
-            Spacer(Modifier.height(10.dp))
-            Text("轻触卡片切换：" + listOf("天数", "周数", "月数", "年数")[mode], color = Gray, fontSize = 13.sp)
-            val today = LocalDate.now()
-            val extra = when {
-                e.repeat == Repeat.YEARLY && !e.date.isAfter(today) -> {
-                    val y = java.time.Period.between(e.date, e.target(today)).years
-                    "从 ${e.date.cn()} 起，第 ${java.time.temporal.ChronoUnit.DAYS.between(e.date, today) + 1} 天 · 下次是 $y 周年"
+    val t = themeOf(e.theme)
+    val fg = if (t.dark) Color.White else Ink
+    val sub = if (t.dark) Color(0xCCFFFFFF) else Color(0xFF777777)
+    val today = LocalDate.now()
+
+    Box(Modifier.fillMaxSize().themed(t)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "返回", tint = fg) }
+                Text(e.book, color = fg, fontSize = 17.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                TextButton(onClick = onEdit) { Text("编辑", color = fg) }
+            }
+            Column(
+                Modifier.fillMaxSize().padding(horizontal = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Spacer(Modifier.height(40.dp))
+                BigCard(e, mode, Modifier.fillMaxWidth()) { mode = (mode + 1) % 4 }
+                Spacer(Modifier.height(12.dp))
+                Text("轻触卡片切换 · " + listOf("天数", "周数", "月数", "年数")[mode], color = sub, fontSize = 13.sp)
+                val extra = when {
+                    e.repeat == Repeat.YEARLY && !e.date.isAfter(today) -> {
+                        val y = java.time.Period.between(e.date, e.target(today)).years
+                        "从 ${e.date.cn()} 起的第 ${ChronoUnit.DAYS.between(e.date, today) + 1} 天\n下次是 $y 周年"
+                    }
+                    !e.isFuture(today) -> "今天是第 ${ChronoUnit.DAYS.between(e.target(today), today) + 1} 天"
+                    else -> ""
                 }
-                !e.isFuture(today) -> "今天是第 ${java.time.temporal.ChronoUnit.DAYS.between(e.target(today), today) + 1} 天"
-                else -> ""
-            }
-            if (extra.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                Text(extra, color = Ink, fontSize = 14.sp, textAlign = TextAlign.Center)
-            }
-            Spacer(Modifier.height(32.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
-                    onClick = onPin,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(ORANGE))
-                ) { Text(if (e.pinned) "取消置顶" else "置顶到首页") }
-                OutlinedButton(onClick = { confirm = true }) { Text("删除") }
+                if (extra.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(extra, color = fg, fontSize = 15.sp, textAlign = TextAlign.Center, lineHeight = 22.sp)
+                }
+                if (e.remind >= 0) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("🔔 " + REMIND_OPTIONS.first { it.first == e.remind }.second + " 09:00 提醒", color = sub, fontSize = 13.sp)
+                }
+                Spacer(Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 28.dp)) {
+                    Button(
+                        onClick = onPin, shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(ORANGE))
+                    ) { Text(if (e.pinned) "取消置顶" else "置顶到首页") }
+                    Button(
+                        onClick = { confirm = true }, shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0x33000000), contentColor = fg)
+                    ) { Text("删除") }
+                }
             }
         }
     }
@@ -321,37 +381,45 @@ fun DetailScreen(e: Event, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () 
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+// ------------------------------------------------------------------ 编辑
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSave: (Event) -> Unit) {
+    val ctx = LocalContext.current
     var title by remember { mutableStateOf(initial?.title ?: "") }
     var date by remember { mutableStateOf(initial?.date ?: LocalDate.now()) }
     var repeat by remember { mutableStateOf(initial?.repeat ?: Repeat.NONE) }
+    var lunar by remember { mutableStateOf(initial?.lunar ?: false) }
     var book by remember { mutableStateOf(initial?.book ?: "生活") }
     var pinned by remember { mutableStateOf(initial?.pinned ?: false) }
+    var remind by remember { mutableIntStateOf(initial?.remind ?: -1) }
+    var theme by remember { mutableIntStateOf(initial?.theme ?: 0) }
     var showPicker by remember { mutableStateOf(false) }
+    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    fun save() {
+        if (remind >= 0 && Build.VERSION.SDK_INT >= 33 &&
+            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+        onSave(
+            Event(
+                id = initial?.id ?: System.currentTimeMillis(),
+                title = title.trim(), date = date, repeat = repeat,
+                book = book.trim().ifEmpty { "生活" }, pinned = pinned,
+                lunar = lunar && repeat == Repeat.YEARLY, remind = remind, theme = theme
+            )
+        )
+    }
 
     Scaffold(
-        containerColor = Bg,
+        containerColor = Color(0xFFF5F6F8),
         topBar = {
             CenterAlignedTopAppBar(
                 title = { Text(if (initial == null) "新建日子" else "编辑日子") },
                 navigationIcon = { IconButton(onClick = onCancel) { Icon(Icons.Filled.ArrowBack, "返回") } },
-                actions = {
-                    TextButton(
-                        enabled = title.isNotBlank(),
-                        onClick = {
-                            onSave(
-                                Event(
-                                    id = initial?.id ?: System.currentTimeMillis(),
-                                    title = title.trim(), date = date, repeat = repeat,
-                                    book = book.trim().ifEmpty { "生活" }, pinned = pinned
-                                )
-                            )
-                        }
-                    ) { Text("保存") }
-                },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Bg)
+                actions = { TextButton(enabled = title.isNotBlank(), onClick = { save() }) { Text("保存") } },
+                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color(0xFFF5F6F8))
             )
         }
     ) { pad ->
@@ -361,25 +429,58 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
         ) {
             OutlinedTextField(
                 value = title, onValueChange = { title = it },
-                label = { Text("事件名称，比如：考研、妈妈生日、在一起") },
+                label = { Text("名称，比如：考研、妈妈生日、在一起") },
                 singleLine = true, modifier = Modifier.fillMaxWidth()
             )
-            Column {
-                Text("日期", color = Gray, fontSize = 13.sp)
+            Section("日期") {
                 OutlinedButton(onClick = { showPicker = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text(date.cn(), fontSize = 16.sp)
+                    Text("${date.cn()}  ·  农历${date.lunarText()}", fontSize = 15.sp)
                 }
             }
-            Column {
-                Text("重复", color = Gray, fontSize = 13.sp)
+            Section("重复") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Repeat.values().forEach { r ->
                         FilterChip(selected = repeat == r, onClick = { repeat = r }, label = { Text(r.label) })
                     }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("按农历每年重复", fontSize = 15.sp)
+                        Text("适合农历生日、春节这类日子", fontSize = 12.sp, color = Gray)
+                    }
+                    Switch(checked = lunar && repeat == Repeat.YEARLY, onCheckedChange = {
+                        lunar = it; if (it) repeat = Repeat.YEARLY
+                    })
+                }
             }
-            Column {
-                Text("倒数本", color = Gray, fontSize = 13.sp)
+            Section("提醒（09:00 推送）") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    REMIND_OPTIONS.forEach { (v, label) ->
+                        FilterChip(selected = remind == v, onClick = { remind = v }, label = { Text(label) })
+                    }
+                }
+            }
+            Section("卡片主题") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    THEMES.forEachIndexed { i, t ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                Modifier.size(52.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .themed(t)
+                                    .border(
+                                        if (theme == i) 3.dp else 1.dp,
+                                        if (theme == i) Color(BLUE) else Color(0x22000000),
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { theme = i }
+                            )
+                            Text(t.name, fontSize = 12.sp, color = if (theme == i) Color(BLUE) else Gray)
+                        }
+                    }
+                }
+            }
+            Section("倒数本") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     books.forEach { b ->
                         FilterChip(selected = book == b, onClick = { book = b }, label = { Text(b) })
@@ -391,7 +492,7 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("置顶到首页大卡片", modifier = Modifier.weight(1f), fontSize = 16.sp)
+                Text("置顶到首页大卡片", modifier = Modifier.weight(1f), fontSize = 15.sp)
                 Switch(checked = pinned, onCheckedChange = { pinned = it })
             }
         }
@@ -400,7 +501,7 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
     if (showPicker) {
         val state = rememberDatePickerState(
             initialSelectedDateMillis = date.toEpochDay() * 86_400_000L,
-            yearRange = 1900..2100
+            yearRange = 1901..2099
         )
         DatePickerDialog(
             onDismissRequest = { showPicker = false },
@@ -412,5 +513,16 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
             },
             dismissButton = { TextButton(onClick = { showPicker = false }) { Text("取消") } }
         ) { DatePicker(state = state) }
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(title, color = Gray, fontSize = 13.sp)
+        content()
     }
 }

@@ -39,6 +39,7 @@ class DaysWidget : AppWidgetProvider() {
             Intent.ACTION_DATE_CHANGED -> {
                 updateAll(context)
                 scheduleMidnight(context)
+                Reminders.schedule(context)
             }
             else -> super.onReceive(context, intent)
         }

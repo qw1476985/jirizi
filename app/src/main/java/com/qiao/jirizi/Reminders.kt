@@ -1,0 +1,108 @@
+package com.qiao.jirizi
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+
+/** 提醒：每个事件在 (目标日 - 提前天数) 的 09:00 推送一次；只定最近的一个闹钟，响了再定下一个 */
+object Reminders {
+    private const val CHANNEL = "remind"
+    private const val PREF = "reminders"
+    private val AT: LocalTime = LocalTime.of(9, 0)
+
+    private fun fireDate(e: Event, today: LocalDate): LocalDate? {
+        if (e.remind < 0) return null
+        val d = e.target(today).minusDays(e.remind.toLong())
+        return if (d.isBefore(today)) null else d
+    }
+
+    private fun key(e: Event, today: LocalDate) = "${e.id}@${e.target(today)}"
+
+    private fun pending(ctx: Context): PendingIntent = PendingIntent.getBroadcast(
+        ctx, 7, Intent(ctx, ReminderReceiver::class.java),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    fun schedule(ctx: Context) {
+        val today = LocalDate.now()
+        val now = System.currentTimeMillis()
+        val fired = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getStringSet("fired", emptySet())!!
+        var next: Long? = null
+        for (e in Store.load(ctx)) {
+            val d = fireDate(e, today) ?: continue
+            if (key(e, today) in fired) continue
+            var t = d.atTime(AT).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            if (t < now) t = now + 5_000 // 今天 9 点已过但还没提醒过：马上补发
+            if (next == null || t < next) next = t
+        }
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        if (next == null) am.cancel(pending(ctx))
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending(ctx))
+    }
+
+    /** 闹钟响了：把今天该提醒的都发出去 */
+    fun fire(ctx: Context) {
+        val today = LocalDate.now()
+        val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val fired = sp.getStringSet("fired", emptySet())!!.toMutableSet()
+        ensureChannel(ctx)
+        for (e in Store.load(ctx)) {
+            val d = fireDate(e, today) ?: continue
+            if (d.isAfter(today)) continue
+            val k = key(e, today)
+            if (k in fired) continue
+            notify(ctx, e, today)
+            fired += k
+        }
+        // 只保留最近的记录，防止无限增长
+        sp.edit().putStringSet("fired", fired.toList().takeLast(200).toSet()).apply()
+        schedule(ctx)
+    }
+
+    private fun ensureChannel(ctx: Context) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "日子提醒", NotificationManager.IMPORTANCE_DEFAULT)
+            )
+        }
+    }
+
+    private fun notify(ctx: Context, e: Event, today: LocalDate) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val n = e.days(today)
+        val text = if (n == 0L) "就是今天！" else "还有 $n 天（${e.target(today).cn()}）"
+        val open = PendingIntent.getActivity(
+            ctx, e.id.toInt(),
+            Intent(ctx, MainActivity::class.java)
+                .putExtra(DaysWidget.EXTRA_EVENT_ID, e.id)
+                .setData(Uri.parse("jirizi://remind/${e.id}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = android.app.Notification.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle(e.title)
+            .setContentText(text)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        ctx.getSystemService(NotificationManager::class.java).notify(e.id.toInt(), notif)
+    }
+}
+
+class ReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = Reminders.fire(context)
+}

@@ -18,7 +18,30 @@ data class Event(
     val repeat: Repeat = Repeat.NONE,
     val book: String = "生活",
     val pinned: Boolean = false,
+    /** 按农历每年重复（仅 YEARLY 时生效） */
+    val lunar: Boolean = false,
+    /** 提醒：-1 不提醒，0 当天，n 提前 n 天（09:00） */
+    val remind: Int = -1,
+    /** 卡片主题，见 Themes */
+    val theme: Int = 0,
 )
+
+val REMIND_OPTIONS = listOf(-1 to "不提醒", 0 to "当天", 1 to "提前1天", 3 to "提前3天", 7 to "提前7天")
+
+private val LUNAR_MONTHS = arrayOf("正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊")
+private val LUNAR_TENS = arrayOf("初", "十", "廿", "三")
+private val LUNAR_ONES = arrayOf("十", "一", "二", "三", "四", "五", "六", "七", "八", "九")
+
+fun lunarDayName(d: Int): String = when (d) {
+    10 -> "初十"; 20 -> "二十"; 30 -> "三十"
+    else -> LUNAR_TENS[d / 10] + LUNAR_ONES[d % 10]
+}
+
+/** 例如 “冬月十二”、“闰四月初一” */
+fun LocalDate.lunarText(): String {
+    val l = Lunar.fromSolar(this) ?: return ""
+    return (if (l.leap) "闰" else "") + LUNAR_MONTHS[l.month - 1] + "月" + lunarDayName(l.day)
+}
 
 const val BLUE = 0xFF4A86D8
 const val BLUE_DARK = 0xFF3A6FBD
@@ -32,6 +55,17 @@ fun LocalDate.cn(): String = "$year-$monthValue-$dayOfMonth ${WEEK[dayOfWeek.val
 /** 下一次要到的日期（重复事件会自动滚到下一次） */
 fun Event.target(today: LocalDate = LocalDate.now()): LocalDate {
     if (repeat == Repeat.NONE || !date.isBefore(today)) return date
+    if (repeat == Repeat.YEARLY && lunar) {
+        val l = Lunar.fromSolar(date)
+        if (l != null) {
+            for (y in (today.year - 1)..(today.year + 2)) {
+                val days = Lunar.monthDays(y, l.month)
+                if (days == 0) continue
+                val s = Lunar.toSolar(Lunar.Date(y, l.month, minOf(l.day, days))) ?: continue
+                if (!s.isBefore(today)) return s
+            }
+        }
+    }
     var k = 0L
     var d = date
     while (d.isBefore(today)) {
@@ -107,6 +141,9 @@ object Store {
                 repeat = runCatching { Repeat.valueOf(o.optString("repeat", "NONE")) }.getOrDefault(Repeat.NONE),
                 book = o.optString("book", "生活"),
                 pinned = o.optBoolean("pinned", false),
+                lunar = o.optBoolean("lunar", false),
+                remind = o.optInt("remind", -1),
+                theme = o.optInt("theme", 0),
             )
         }
         return out
@@ -118,17 +155,19 @@ object Store {
             arr.put(JSONObject().apply {
                 put("id", it.id); put("title", it.title); put("date", it.date.toEpochDay())
                 put("repeat", it.repeat.name); put("book", it.book); put("pinned", it.pinned)
+                put("lunar", it.lunar); put("remind", it.remind); put("theme", it.theme)
             })
         }
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
         DaysWidget.updateAll(ctx)
+        Reminders.schedule(ctx)
     }
 
     private fun defaults(): MutableList<Event> {
         val now = System.currentTimeMillis()
         return mutableListOf(
             Event(now, "元旦", LocalDate.of(2027, 1, 1), Repeat.YEARLY, "生活", pinned = true),
-            Event(now + 1, "春节", LocalDate.of(2027, 2, 6), Repeat.NONE, "生活"),
+            Event(now + 1, "春节", LocalDate.of(2027, 2, 6), Repeat.YEARLY, "生活", lunar = true, theme = 2),
             Event(now + 2, "开始用记日子", LocalDate.now(), Repeat.NONE, "纪念日"),
         )
     }
