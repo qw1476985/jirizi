@@ -41,13 +41,28 @@ sealed class Screen {
 }
 
 class MainActivity : ComponentActivity() {
+    /** 从小部件点进来时要打开的事件 */
+    private val openId = mutableStateOf<Long?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        readIntent(intent)
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(primary = Color(BLUE), secondary = Color(ORANGE))
-            ) { App() }
+            ) { App(openId) }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readIntent(intent)
+    }
+
+    private fun readIntent(i: android.content.Intent?) {
+        val id = i?.getLongExtra(DaysWidget.EXTRA_EVENT_ID, -1L) ?: -1L
+        if (id != -1L) openId.value = id
     }
 
     override fun onResume() {
@@ -57,13 +72,22 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun App() {
+fun App(openId: MutableState<Long?>) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val events = remember { mutableStateListOf<Event>().apply { addAll(Store.load(ctx)) } }
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     var book by remember { mutableStateOf("全部") }
 
     fun persist() = Store.save(ctx, events.toList())
+
+    LaunchedEffect(openId.value) {
+        val id = openId.value
+        if (id != null) {
+            events.clear(); events.addAll(Store.load(ctx))
+            if (events.any { it.id == id }) screen = Screen.Detail(id)
+            openId.value = null
+        }
+    }
 
     when (val s = screen) {
         is Screen.Home -> HomeScreen(
@@ -263,6 +287,19 @@ fun DetailScreen(e: Event, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () 
             BigCard(e, mode, Modifier.fillMaxWidth()) { mode = (mode + 1) % 4 }
             Spacer(Modifier.height(10.dp))
             Text("轻触卡片切换：" + listOf("天数", "周数", "月数", "年数")[mode], color = Gray, fontSize = 13.sp)
+            val today = LocalDate.now()
+            val extra = when {
+                e.repeat == Repeat.YEARLY && !e.date.isAfter(today) -> {
+                    val y = java.time.Period.between(e.date, e.target(today)).years
+                    "从 ${e.date.cn()} 起，第 ${java.time.temporal.ChronoUnit.DAYS.between(e.date, today) + 1} 天 · 下次是 $y 周年"
+                }
+                !e.isFuture(today) -> "今天是第 ${java.time.temporal.ChronoUnit.DAYS.between(e.target(today), today) + 1} 天"
+                else -> ""
+            }
+            if (extra.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(extra, color = Ink, fontSize = 14.sp, textAlign = TextAlign.Center)
+            }
             Spacer(Modifier.height(32.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(

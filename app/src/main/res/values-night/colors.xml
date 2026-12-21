@@ -1,0 +1,6 @@
+<resources>
+    <color name="widget_bg">#D9202124</color>
+    <color name="widget_text">#F2F2F2</color>
+    <color name="widget_sub">#AAAAAA</color>
+    <color name="widget_bar">#22FFFFFF</color>
+</resources>

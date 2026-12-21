@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">记日子</string>
+    <string name="widget_desc">倒数日 / 纪念日，每个小部件可以选不同的日子</string>
 </resources>
