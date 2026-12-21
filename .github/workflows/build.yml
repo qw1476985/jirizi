@@ -1,6 +1,7 @@
 name: build-apk
 on:
   push:
+    paths-ignore: [".github/workflows/smoke.yml", "ci/**"]
     branches: [main]
   workflow_dispatch:
 permissions:
