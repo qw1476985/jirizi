@@ -30,6 +30,7 @@ adb shell input swipe 540 1800 540 700 400; sleep 2; shot 5-edit-scrolled
 tap_text "撕页日历"; tap_text "樱粉"; adb shell input swipe 540 900 540 1900 300; sleep 1; shot 5b-edit-paper
 tap_text "保存"; shot 5c-detail-paper
 tap_text "分享图片"; sleep 3; shot 5d-share
+adb exec-out run-as com.qiao.jirizi sh -c 'cat cache/share/*.png' > $OUT/share-image.png || true
 adb shell input keyevent 4; sleep 2; adb shell input keyevent 4; sleep 2
 tap_text "春节"; shot 6-spring
 adb shell input keyevent 4; sleep 2

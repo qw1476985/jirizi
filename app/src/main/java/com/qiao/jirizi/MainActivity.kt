@@ -593,7 +593,7 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
             Section("卡片颜色") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ACCENTS.forEachIndexed { i, (name, c) ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { accent = i }.padding(2.dp)) {
                             Box(
                                 Modifier.size(34.dp).clip(CircleShape)
                                     .background(
@@ -601,7 +601,6 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
                                         else androidx.compose.ui.graphics.SolidColor(Color(c))
                                     )
                                     .border(if (accent == i) 3.dp else 0.dp, if (accent == i) Color(0xFF222222) else Color.Transparent, CircleShape)
-                                    .clickable { accent = i }
                             )
                             Text(name, fontSize = 11.sp, color = if (accent == i) Ink else Gray)
                         }
