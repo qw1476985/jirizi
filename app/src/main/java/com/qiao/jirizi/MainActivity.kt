@@ -100,8 +100,43 @@ fun App(openId: MutableState<Long?>) {
     val events = remember { mutableStateListOf<Event>().apply { addAll(Store.load(ctx)) } }
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     var book by remember { mutableStateOf("全部") }
+    val snack = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     fun persist() = Store.save(ctx, events.toList())
+
+    // 删除后可撤销：图片文件等提示条消失后再删
+    fun deleteWithUndo(e: Event) {
+        val idx = events.indexOfFirst { it.id == e.id }
+        if (idx < 0) return
+        events.removeAt(idx); persist()
+        scope.launch {
+            snack.currentSnackbarData?.dismiss()
+            val r = snack.showSnackbar("已删除「${e.title}」", actionLabel = "撤销", duration = SnackbarDuration.Long)
+            if (r == SnackbarResult.ActionPerformed) {
+                events.add(minOf(idx, events.size), e); persist()
+            } else {
+                BgImage.delete(e.bg); BgImage.delete(e.cardImg)
+            }
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            val msg = runCatching { withContext(Dispatchers.IO) { Backup.export(ctx, uri, events.toList()) } }
+                .fold({ "已备份 $it 个日子" }, { "备份失败：${it.message}" })
+            snack.showSnackbar(msg)
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val r = runCatching { withContext(Dispatchers.IO) { Backup.restore(ctx, uri, events.toList()) } }
+            r.onSuccess { (list, added) ->
+                events.clear(); events.addAll(list); persist()
+                snack.showSnackbar(if (added == 0) "没有新的日子（已有的不会重复导入）" else "导入了 $added 个日子")
+            }.onFailure { snack.showSnackbar("导入失败：${it.message}") }
+        }
+    }
 
     LaunchedEffect(openId.value) {
         val id = openId.value
@@ -116,7 +151,10 @@ fun App(openId: MutableState<Long?>) {
         is Screen.Home -> HomeScreen(
             events = events, book = book, onBook = { book = it },
             onOpen = { screen = Screen.Detail(it.id) },
-            onAdd = { screen = Screen.Edit(null) }
+            onAdd = { screen = Screen.Edit(null) },
+            snack = snack,
+            onExport = { exportLauncher.launch("拾光备份-${LocalDate.now()}.json") },
+            onImport = { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
         )
         is Screen.Detail -> {
             val e = events.firstOrNull { it.id == s.id }
@@ -128,7 +166,7 @@ fun App(openId: MutableState<Long?>) {
                     e,
                     onBack = { screen = Screen.Home },
                     onEdit = { screen = Screen.Edit(e.id) },
-                    onDelete = { BgImage.delete(e.bg); events.removeAll { it.id == e.id }; persist(); screen = Screen.Home },
+                    onDelete = { screen = Screen.Home; deleteWithUndo(e) },
                     onPin = {
                         val pin = !e.pinned
                         for (i in events.indices) {
@@ -148,6 +186,10 @@ fun App(openId: MutableState<Long?>) {
                 books = (listOf("生活", "纪念日", "工作", "学习") + events.map { it.book }).distinct(),
                 onCancel = back,
                 onSave = { ev ->
+                    events.firstOrNull { it.id == ev.id }?.let { old ->
+                        if (old.bg != ev.bg) BgImage.delete(old.bg)
+                        if (old.cardImg != ev.cardImg) BgImage.delete(old.cardImg)
+                    }
                     if (ev.pinned) for (i in events.indices) events[i] = events[i].copy(pinned = false)
                     val idx = events.indexOfFirst { it.id == ev.id }
                     if (idx >= 0) events[idx] = ev else events.add(ev)
@@ -164,7 +206,8 @@ fun App(openId: MutableState<Long?>) {
 @Composable
 fun HomeScreen(
     events: List<Event>, book: String, onBook: (String) -> Unit,
-    onOpen: (Event) -> Unit, onAdd: () -> Unit
+    onOpen: (Event) -> Unit, onAdd: () -> Unit,
+    snack: SnackbarHostState, onExport: () -> Unit, onImport: () -> Unit
 ) {
     val today = LocalDate.now()
     val books = listOf("全部") + events.map { it.book }.distinct()
@@ -178,7 +221,7 @@ fun HomeScreen(
             contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 110.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item { TodayHeader(today, events.size) }
+            item { TodayHeader(today, onExport, onImport) }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(books) { b -> BookChip(b, b == book) { onBook(b) } }
@@ -216,20 +259,32 @@ fun HomeScreen(
             shape = CircleShape,
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(24.dp)
         ) { Icon(Icons.Filled.Add, contentDescription = "添加") }
+        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 90.dp))
     }
 }
 
 @Composable
-private fun TodayHeader(today: LocalDate, count: Int) {
+private fun TodayHeader(today: LocalDate, onExport: () -> Unit, onImport: () -> Unit) {
     val week = today.cn().substringAfter(' ')
+    var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
         Column(Modifier.weight(1f)) {
             Text("${today.monthValue}月${today.dayOfMonth}日", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
             Text("$week · 农历${today.lunarText()}", fontSize = 13.sp, color = Gray)
         }
-        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(bottom = 4.dp)) {
-            Text("拾光", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(BLUE))
-            Text("把重要的日子，一一拾起", fontSize = 11.sp, color = Gray)
+        Box {
+            Column(
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { menu = true }.padding(4.dp)
+            ) {
+                Text("拾光 ⋯", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(BLUE))
+                Text("把重要的日子，一一拾起", fontSize = 11.sp, color = Gray)
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("备份到文件") }, onClick = { menu = false; onExport() })
+                DropdownMenuItem(text = { Text("从备份恢复") }, onClick = { menu = false; onImport() })
+                DropdownMenuItem(text = { Text("拾光 v1.4 · 数据只存在本机", color = Gray, fontSize = 12.sp) }, onClick = { menu = false })
+            }
         }
     }
 }
@@ -250,56 +305,6 @@ private fun BookChip(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 // ------------------------------------------------------------------ 卡片
-
-@Composable
-fun BigCard(e: Event, mode: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val today = LocalDate.now()
-    val color = Color(if (e.isFuture(today)) BLUE else ORANGE)
-    val segs = e.segments(mode, today)
-    val glass = e.bg != null
-    Column(
-        modifier
-            .shadow(10.dp, RoundedCornerShape(16.dp))
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (glass) Color(0xD9FFFFFF) else Color.White)
-            .clickable { onClick() }
-    ) {
-        Text(
-            e.headline(today), color = Color.White, fontSize = 19.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().background(color).padding(vertical = 12.dp, horizontal = 10.dp)
-        )
-        // 数字大、单位小；字符多了就整体缩小，永远一行
-        val chars = segs.sumOf { it.first.length } + (if (segs.size == 1 && mode == 0) 0 else segs.sumOf { it.second.length })
-        val big = when {
-            chars <= 4 -> 80; chars <= 6 -> 62; chars <= 8 -> 50; chars <= 10 -> 42; else -> 34
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 26.dp),
-            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.Bottom
-        ) {
-            segs.forEach { (n, u) ->
-                Text(n, color = Ink, fontSize = big.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false, lineHeight = (big + 4).sp)
-                if (!(segs.size == 1 && mode == 0)) {
-                    Text(u, color = Ink, fontSize = (big * 0.36f).sp, maxLines = 1, softWrap = false,
-                        modifier = Modifier.padding(start = 2.dp, end = 4.dp, bottom = (big * 0.16f).dp))
-                }
-            }
-        }
-        val label = if (e.isFuture(today)) "目标日" else "起始日"
-        val t = e.target(today)
-        val extra = when {
-            e.lunar && e.repeat == Repeat.YEARLY -> " · 农历${t.lunarText()}"
-            e.repeat != Repeat.NONE -> " · ${e.repeat.label}"
-            else -> ""
-        }
-        Text(
-            "$label: ${t.cn()}$extra", color = Gray, fontSize = 12.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().background(if (glass) Color(0x14000000) else Color(0xFFF4F4F4)).padding(vertical = 10.dp)
-        )
-    }
-}
 
 /** 主题背景或相册图片（加一层淡淡的遮罩让卡片更突出） */
 @Composable
@@ -353,6 +358,9 @@ fun EventRow(e: Event, onClick: () -> Unit) {
 
 @Composable
 fun DetailScreen(e: Event, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit, onPin: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var sharing by remember { mutableStateOf(false) }
     var mode by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf(false) }
     val t = themeOf(e.theme)
@@ -402,11 +410,25 @@ fun DetailScreen(e: Event, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () 
                     Text("🔔 " + REMIND_OPTIONS.first { it.first == e.remind }.second + " 09:00 提醒", color = sub, fontSize = 13.sp)
                 }
                 Spacer(Modifier.weight(1f))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 28.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 28.dp)) {
+                    Button(
+                        onClick = {
+                            if (!sharing) {
+                                sharing = true
+                                scope.launch {
+                                    runCatching { withContext(Dispatchers.IO) { ShareImage.makeFile(ctx, e, mode) } }
+                                        .onSuccess { ShareImage.send(ctx, it, e.title) }
+                                    sharing = false
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = e.headerColor().copy(alpha = 1f))
+                    ) { Text(if (sharing) "生成中…" else "分享图片") }
                     Button(
                         onClick = onPin, shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(ORANGE))
-                    ) { Text(if (e.pinned) "取消置顶" else "置顶到首页") }
+                    ) { Text(if (e.pinned) "取消置顶" else "置顶") }
                     Button(
                         onClick = { confirm = true }, shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0x33000000), contentColor = fg)
@@ -419,7 +441,7 @@ fun DetailScreen(e: Event, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () 
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("删除这个日子？") },
-            text = { Text("「${e.title}」删除后不能恢复。") },
+            text = { Text("删除「${e.title}」？删除后几秒内可以在首页撤销。") },
             confirmButton = { TextButton(onClick = { confirm = false; onDelete() }) { Text("删除", color = Color.Red) } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } }
         )
@@ -441,7 +463,16 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
     var remind by remember { mutableIntStateOf(initial?.remind ?: -1) }
     var theme by remember { mutableIntStateOf(initial?.theme ?: 0) }
     var bg by remember { mutableStateOf(initial?.bg) }
+    var style by remember { mutableIntStateOf(initial?.style ?: 0) }
+    var accent by remember { mutableIntStateOf(initial?.accent ?: 0) }
+    var cardImg by remember { mutableStateOf(initial?.cardImg) }
     val scope = rememberCoroutineScope()
+    val pickCard = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            val path = withContext(Dispatchers.IO) { BgImage.save(ctx, uri) }
+            if (path != null) { cardImg = path; style = STYLE_PHOTO }
+        }
+    }
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
             val path = withContext(Dispatchers.IO) { BgImage.save(ctx, uri) }
@@ -450,6 +481,14 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
     }
     var showPicker by remember { mutableStateOf(false) }
     val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    fun current() = Event(
+        id = initial?.id ?: 0L,
+        title = title.trim().ifEmpty { "示例" }, date = date, repeat = repeat,
+        book = book.trim().ifEmpty { "生活" }, pinned = pinned,
+        lunar = lunar && repeat == Repeat.YEARLY, remind = remind, theme = theme, bg = bg,
+        style = style, accent = accent, cardImg = cardImg
+    )
 
     fun save() {
         if (remind >= 0 && Build.VERSION.SDK_INT >= 33 &&
@@ -460,7 +499,8 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
                 id = initial?.id ?: System.currentTimeMillis(),
                 title = title.trim(), date = date, repeat = repeat,
                 book = book.trim().ifEmpty { "生活" }, pinned = pinned,
-                lunar = lunar && repeat == Repeat.YEARLY, remind = remind, theme = theme, bg = bg
+                lunar = lunar && repeat == Repeat.YEARLY, remind = remind, theme = theme, bg = bg,
+                style = style, accent = accent, cardImg = if (style == STYLE_PHOTO) cardImg else null
             )
         )
     }
@@ -476,8 +516,23 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
             )
         }
     ) { pad ->
+      Column(Modifier.padding(pad).fillMaxSize()) {
+        // 实时预览：改样式、颜色、背景马上能看到效果
+        var showPreview by remember { mutableStateOf(true) }
+        if (showPreview) {
+            Backdrop(current(), Modifier.fillMaxWidth().height(250.dp)) {
+                BigCard(
+                    current(), 0,
+                    Modifier.align(Alignment.Center).fillMaxWidth(0.74f)
+                ) { }
+            }
+        }
+        Text(
+            if (showPreview) "收起预览 ▲" else "展开预览 ▼", color = Gray, fontSize = 12.sp, textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().clickable { showPreview = !showPreview }.padding(vertical = 6.dp)
+        )
         Column(
-            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             OutlinedTextField(
@@ -513,7 +568,47 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
                     }
                 }
             }
-            Section("卡片背景") {
+            Section("日历卡片样式") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CARD_STYLES.forEachIndexed { i, name ->
+                        FilterChip(selected = style == i, onClick = { style = i }, label = { Text(name) })
+                    }
+                }
+                if (style == STYLE_PHOTO) {
+                    val cp by rememberBg(cardImg)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFEEEEEE))
+                                .clickable { pickCard.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val p = cp
+                            if (p != null) Image(p, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                            else Text("＋", fontSize = 24.sp, color = Gray)
+                        }
+                        Text(if (cardImg == null) "从相册选一张图铺满卡面" else "点图片可以换一张", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+            Section("卡片颜色") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ACCENTS.forEachIndexed { i, (name, c) ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                Modifier.size(34.dp).clip(CircleShape)
+                                    .background(
+                                        if (c == 0L) androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(BLUE), Color(ORANGE)))
+                                        else androidx.compose.ui.graphics.SolidColor(Color(c))
+                                    )
+                                    .border(if (accent == i) 3.dp else 0.dp, if (accent == i) Color(0xFF222222) else Color.Transparent, CircleShape)
+                                    .clickable { accent = i }
+                            )
+                            Text(name, fontSize = 11.sp, color = if (accent == i) Ink else Gray)
+                        }
+                    }
+                }
+            }
+            Section("页面背景（卡片后面）") {
                 val preview by rememberBg(bg)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
@@ -528,13 +623,13 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
                         else Text("＋", fontSize = 28.sp, color = Gray)
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(if (bg == null) "从相册选一张图当背景" else "已用相册图片", fontSize = 15.sp)
+                        Text(if (bg == null) "从相册选一张图当页面背景" else "已用相册图片", fontSize = 15.sp)
                         Text("没选图片时用下面的主题", fontSize = 12.sp, color = Gray)
                     }
                     if (bg != null) TextButton(onClick = { bg = null }) { Text("移除") }
                 }
             }
-            Section("卡片主题") {
+            Section("页面主题") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     THEMES.forEachIndexed { i, t ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -570,6 +665,7 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
                 Switch(checked = pinned, onCheckedChange = { pinned = it })
             }
         }
+      }
     }
 
     if (showPicker) {

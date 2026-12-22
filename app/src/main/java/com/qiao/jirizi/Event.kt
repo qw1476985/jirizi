@@ -26,6 +26,12 @@ data class Event(
     val theme: Int = 0,
     /** 从相册选的背景图（App 私有目录里的文件路径），为空用主题 */
     val bg: String? = null,
+    /** 日历卡片样式，见 CardStyle.kt */
+    val style: Int = 0,
+    /** 卡片抬头颜色：0 自动（未来蓝 / 过去橙），其余见 ACCENTS */
+    val accent: Int = 0,
+    /** 照片卡样式用的卡面图片 */
+    val cardImg: String? = null,
 )
 
 val REMIND_OPTIONS = listOf(-1 to "不提醒", 0 to "当天", 1 to "提前1天", 3 to "提前3天", 7 to "提前7天")
@@ -151,38 +157,41 @@ object Store {
     private const val PREF = "jirizi"
     private const val KEY = "events"
 
+    fun toJson(e: Event): JSONObject = JSONObject().apply {
+        put("id", e.id); put("title", e.title); put("date", e.date.toEpochDay())
+        put("repeat", e.repeat.name); put("book", e.book); put("pinned", e.pinned)
+        put("lunar", e.lunar); put("remind", e.remind); put("theme", e.theme); put("bg", e.bg ?: "")
+        put("style", e.style); put("accent", e.accent); put("cardImg", e.cardImg ?: "")
+    }
+
+    fun fromJson(o: JSONObject): Event = Event(
+        id = o.getLong("id"),
+        title = o.getString("title"),
+        date = LocalDate.ofEpochDay(o.getLong("date")),
+        repeat = runCatching { Repeat.valueOf(o.optString("repeat", "NONE")) }.getOrDefault(Repeat.NONE),
+        book = o.optString("book", "生活"),
+        pinned = o.optBoolean("pinned", false),
+        lunar = o.optBoolean("lunar", false),
+        remind = o.optInt("remind", -1),
+        theme = o.optInt("theme", 0),
+        bg = o.optString("bg", "").ifEmpty { null },
+        style = o.optInt("style", 0),
+        accent = o.optInt("accent", 0),
+        cardImg = o.optString("cardImg", "").ifEmpty { null },
+    )
+
     fun load(ctx: Context): MutableList<Event> {
         val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         val raw = sp.getString(KEY, null) ?: return defaults().also { save(ctx, it) }
         val arr = JSONArray(raw)
         val out = mutableListOf<Event>()
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            out += Event(
-                id = o.getLong("id"),
-                title = o.getString("title"),
-                date = LocalDate.ofEpochDay(o.getLong("date")),
-                repeat = runCatching { Repeat.valueOf(o.optString("repeat", "NONE")) }.getOrDefault(Repeat.NONE),
-                book = o.optString("book", "生活"),
-                pinned = o.optBoolean("pinned", false),
-                lunar = o.optBoolean("lunar", false),
-                remind = o.optInt("remind", -1),
-                theme = o.optInt("theme", 0),
-                bg = o.optString("bg", "").ifEmpty { null },
-            )
-        }
+        for (i in 0 until arr.length()) runCatching { out += fromJson(arr.getJSONObject(i)) }
         return out
     }
 
     fun save(ctx: Context, list: List<Event>) {
         val arr = JSONArray()
-        list.forEach {
-            arr.put(JSONObject().apply {
-                put("id", it.id); put("title", it.title); put("date", it.date.toEpochDay())
-                put("repeat", it.repeat.name); put("book", it.book); put("pinned", it.pinned)
-                put("lunar", it.lunar); put("remind", it.remind); put("theme", it.theme); put("bg", it.bg ?: "")
-            })
-        }
+        list.forEach { arr.put(toJson(it)) }
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
         DaysWidget.updateAll(ctx)
         Reminders.schedule(ctx)

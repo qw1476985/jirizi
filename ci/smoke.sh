@@ -4,7 +4,8 @@ OUT=shots; mkdir -p $OUT
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb logcat -c
 adb shell am start -n com.qiao.jirizi/.MainActivity
-sleep 6
+sleep 8
+adb shell input keyevent 82; sleep 1
 shot() { adb exec-out screencap -p > $OUT/$1.png; }
 tap_text() { # tap center of first node whose text contains $1
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null; adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null
@@ -26,10 +27,15 @@ tap_text "元旦"; shot 2-detail
 adb shell input tap 540 1000; sleep 2; shot 3-detail-weeks
 tap_text "编辑"; shot 4-edit
 adb shell input swipe 540 1800 540 700 400; sleep 2; shot 5-edit-scrolled
+tap_text "撕页日历"; tap_text "樱粉"; adb shell input swipe 540 900 540 1900 300; sleep 1; shot 5b-edit-paper
+tap_text "保存"; shot 5c-detail-paper
+tap_text "分享图片"; sleep 3; shot 5d-share
 adb shell input keyevent 4; sleep 2; adb shell input keyevent 4; sleep 2
 tap_text "春节"; shot 6-spring
 adb shell input keyevent 4; sleep 2
 tap_text "添加"; shot 7-new
+adb shell input keyevent 4; sleep 2
+tap_text "拾光"; shot 7b-menu
 adb shell input keyevent 4; sleep 2
 # dark mode check of home
 adb shell cmd uimode night yes; sleep 3; shot 8-home-night; adb shell cmd uimode night no
