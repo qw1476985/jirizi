@@ -26,7 +26,7 @@ shot 1-home
 tap_text "元旦"; shot 2-detail
 adb shell input tap 540 1000; sleep 2; shot 3-detail-weeks
 tap_text "编辑"; shot 4-edit
-tap_text "星期五"; adb shell input tap 745 602; sleep 2; shot 4b-lunar
+adb shell input tap 540 1402; sleep 3; shot 4a-dialog; adb shell input tap 745 602; sleep 2; shot 4b-lunar
 tap_text "确定"; shot 4c-lunar-picked
 adb shell input swipe 540 1800 540 700 400; sleep 2; shot 5-edit-scrolled
 tap_text "撕页日历"; tap_text "樱粉"; adb shell input swipe 540 900 540 1900 300; sleep 1; shot 5b-edit-paper
