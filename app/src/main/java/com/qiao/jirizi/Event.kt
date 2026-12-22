@@ -36,7 +36,7 @@ data class Event(
 
 val REMIND_OPTIONS = listOf(-1 to "不提醒", 0 to "当天", 1 to "提前1天", 3 to "提前3天", 7 to "提前7天")
 
-private val LUNAR_MONTHS = arrayOf("正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊")
+val LUNAR_MONTHS = arrayOf("正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊")
 private val LUNAR_TENS = arrayOf("初", "十", "廿", "三")
 private val LUNAR_ONES = arrayOf("十", "一", "二", "三", "四", "五", "六", "七", "八", "九")
 

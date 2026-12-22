@@ -283,7 +283,7 @@ private fun TodayHeader(today: LocalDate, onExport: () -> Unit, onImport: () -> 
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("备份到文件") }, onClick = { menu = false; onExport() })
                 DropdownMenuItem(text = { Text("从备份恢复") }, onClick = { menu = false; onImport() })
-                DropdownMenuItem(text = { Text("拾光 v1.4 · 数据只存在本机", color = Gray, fontSize = 12.sp) }, onClick = { menu = false })
+                DropdownMenuItem(text = { Text("拾光 v1.5 · 数据只存在本机", color = Gray, fontSize = 12.sp) }, onClick = { menu = false })
             }
         }
     }
@@ -542,8 +542,14 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
             )
             Section("日期") {
                 OutlinedButton(onClick = { showPicker = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("${date.cn()}  ·  农历${date.lunarText()}", fontSize = 15.sp)
+                    val l = Lunar.fromSolar(date)
+                    if (lunar && l != null) {
+                        Text("农历 ${l.text()}  ·  公历 ${date.monthValue}月${date.dayOfMonth}日", fontSize = 15.sp)
+                    } else {
+                        Text("${date.cn()}  ·  农历${date.lunarText()}", fontSize = 15.sp)
+                    }
                 }
+                Text("点上面选日期，可以切换公历 / 农历（过生日一般选农历）", fontSize = 12.sp, color = Gray)
             }
             Section("重复") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -668,20 +674,18 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
     }
 
     if (showPicker) {
-        val state = rememberDatePickerState(
-            initialSelectedDateMillis = date.toEpochDay() * 86_400_000L,
-            yearRange = 1901..2099
+        CalendarDateDialog(
+            initial = date,
+            initialLunar = lunar,
+            onDismiss = { showPicker = false },
+            onConfirm = { d, byLunar, yearlyLunar ->
+                date = d
+                if (byLunar && yearlyLunar) { lunar = true; repeat = Repeat.YEARLY }
+                else if (!byLunar) lunar = false
+                else lunar = false
+                showPicker = false
+            }
         )
-        DatePickerDialog(
-            onDismissRequest = { showPicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    state.selectedDateMillis?.let { date = LocalDate.ofEpochDay(it / 86_400_000L) }
-                    showPicker = false
-                }) { Text("确定") }
-            },
-            dismissButton = { TextButton(onClick = { showPicker = false }) { Text("取消") } }
-        ) { DatePicker(state = state) }
     }
 }
 
