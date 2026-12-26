@@ -15,11 +15,10 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
-/** 提醒：每个事件在 (目标日 - 提前天数) 的 09:00 推送一次；只定最近的一个闹钟，响了再定下一个 */
+/** 提醒：每个事件在 (目标日 - 提前天数) 的设定时刻推送一次；只定最近的一个闹钟，响了再定下一个 */
 object Reminders {
     private const val CHANNEL = "remind"
     private const val PREF = "reminders"
-    private val AT: LocalTime = LocalTime.of(9, 0)
 
     /** 提醒针对的日子：未来的日子本身；已过去的纪念日则是下一个周年 / 里程碑 */
     private fun goal(e: Event, today: LocalDate): Pair<LocalDate, String> {
@@ -48,14 +47,29 @@ object Reminders {
         for (e in Store.load(ctx)) {
             val d = fireDate(e, today) ?: continue
             if (key(e, today) in fired) continue
-            var t = d.atTime(AT).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            if (t < now) t = now + 5_000 // 今天 9 点已过但还没提醒过：马上补发
+            val at = LocalTime.of(e.remindMinute / 60, e.remindMinute % 60)
+            var t = d.atTime(at).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            if (t < now) t = now + 5_000 // 今天设定时刻已过但还没提醒过：马上补发
             if (next == null || t < next) next = t
         }
         val am = ctx.getSystemService(AlarmManager::class.java)
         if (next == null) am.cancel(pending(ctx))
-        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending(ctx))
+        else setAlarm(am, next, pending(ctx))
     }
+
+    /** 能用精确闹钟就用精确的（vivo 后台杀得狠，非精确容易拖到中午）；没权限回退非精确 */
+    fun setAlarm(am: AlarmManager, at: Long, pi: PendingIntent) {
+        if (android.os.Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+            runCatching { am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi) }
+                .onFailure { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi) }
+        } else {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        }
+    }
+
+    fun canExact(ctx: Context): Boolean =
+        android.os.Build.VERSION.SDK_INT < 31 ||
+            ctx.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 
     /** 闹钟响了：把今天该提醒的都发出去 */
     fun fire(ctx: Context) {

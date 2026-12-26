@@ -20,8 +20,10 @@ data class Event(
     val pinned: Boolean = false,
     /** 按农历每年重复（仅 YEARLY 时生效） */
     val lunar: Boolean = false,
-    /** 提醒：-1 不提醒，0 当天，n 提前 n 天（09:00） */
+    /** 提醒：-1 不提醒，0 当天，n 提前 n 天 */
     val remind: Int = -1,
+    /** 提醒时刻：当天分钟数，默认 09:00 = 540 */
+    val remindMinute: Int = 540,
     /** 卡片主题，见 Themes */
     val theme: Int = 0,
     /** 从相册选的背景图（App 私有目录里的文件路径），为空用主题 */
@@ -69,7 +71,7 @@ fun Event.target(today: LocalDate = LocalDate.now()): LocalDate {
             for (y in (today.year - 1)..(today.year + 2)) {
                 val days = Lunar.monthDays(y, l.month)
                 if (days == 0) continue
-                val s = Lunar.toSolar(Lunar.Date(y, l.month, minOf(l.day, days))) ?: continue
+                val s = Lunar.toSolar(Lunar.Date(y, l.month, minOf(l.day, days), leap = l.leap && Lunar.leapMonth(y) == l.month)) ?: continue
                 if (!s.isBefore(today)) return s
             }
         }
@@ -156,11 +158,14 @@ fun Event.nextMilestone(today: LocalDate = LocalDate.now()): Milestone? {
 object Store {
     private const val PREF = "jirizi"
     private const val KEY = "events"
+    private const val KEY_VERSION = "events_version"
+    private const val KEY_CORRUPT = "events_corrupt_backup"
+    const val DATA_VERSION = 2
 
     fun toJson(e: Event): JSONObject = JSONObject().apply {
         put("id", e.id); put("title", e.title); put("date", e.date.toEpochDay())
         put("repeat", e.repeat.name); put("book", e.book); put("pinned", e.pinned)
-        put("lunar", e.lunar); put("remind", e.remind); put("theme", e.theme); put("bg", e.bg ?: "")
+        put("lunar", e.lunar); put("remind", e.remind); put("remindMinute", e.remindMinute); put("theme", e.theme); put("bg", e.bg ?: "")
         put("style", e.style); put("accent", e.accent); put("cardImg", e.cardImg ?: "")
     }
 
@@ -173,6 +178,7 @@ object Store {
         pinned = o.optBoolean("pinned", false),
         lunar = o.optBoolean("lunar", false),
         remind = o.optInt("remind", -1),
+        remindMinute = o.optInt("remindMinute", 540).coerceIn(0, 1439),
         theme = o.optInt("theme", 0),
         bg = o.optString("bg", "").ifEmpty { null },
         style = o.optInt("style", 0),
@@ -183,7 +189,11 @@ object Store {
     fun load(ctx: Context): MutableList<Event> {
         val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         val raw = sp.getString(KEY, null) ?: return defaults().also { save(ctx, it) }
-        val arr = JSONArray(raw)
+        val arr = runCatching { JSONArray(raw) }.getOrElse {
+            // 数据损坏不崩：把原文留底，返回空列表让用户能重新导入备份
+            sp.edit().putString(KEY_CORRUPT, raw).apply()
+            return mutableListOf()
+        }
         val out = mutableListOf<Event>()
         for (i in 0 until arr.length()) runCatching { out += fromJson(arr.getJSONObject(i)) }
         return out
@@ -192,17 +202,21 @@ object Store {
     fun save(ctx: Context, list: List<Event>) {
         val arr = JSONArray()
         list.forEach { arr.put(toJson(it)) }
-        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).putInt(KEY_VERSION, DATA_VERSION).apply()
         DaysWidget.updateAll(ctx)
         Reminders.schedule(ctx)
     }
 
-    private fun defaults(): MutableList<Event> {
+    private fun defaults(today: LocalDate = LocalDate.now()): MutableList<Event> {
         val now = System.currentTimeMillis()
+        val newYear = LocalDate.of(today.year, 1, 1).let { if (it.isBefore(today)) it.plusYears(1) else it }
+        val spring = (today.year..today.year + 1)
+            .mapNotNull { Lunar.toSolar(Lunar.Date(it, 1, 1)) }
+            .firstOrNull { !it.isBefore(today) } ?: newYear
         return mutableListOf(
-            Event(now, "元旦", LocalDate.of(2027, 1, 1), Repeat.YEARLY, "生活", pinned = true),
-            Event(now + 1, "春节", LocalDate.of(2027, 2, 6), Repeat.YEARLY, "生活", lunar = true, theme = 2),
-            Event(now + 2, "开始用拾光", LocalDate.now(), Repeat.NONE, "纪念日"),
+            Event(now, "元旦", newYear, Repeat.YEARLY, "生活", pinned = true),
+            Event(now + 1, "春节", spring, Repeat.YEARLY, "生活", lunar = true, theme = 2),
+            Event(now + 2, "开始用拾光", today, Repeat.NONE, "纪念日"),
         )
     }
 }
