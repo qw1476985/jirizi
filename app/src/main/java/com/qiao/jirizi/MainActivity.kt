@@ -461,6 +461,7 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
     var book by remember { mutableStateOf(initial?.book ?: "生活") }
     var pinned by remember { mutableStateOf(initial?.pinned ?: false) }
     var remind by remember { mutableIntStateOf(initial?.remind ?: -1) }
+    var remindMinute by remember { mutableIntStateOf(initial?.remindMinute ?: 540) }
     var theme by remember { mutableIntStateOf(initial?.theme ?: 0) }
     var bg by remember { mutableStateOf(initial?.bg) }
     var style by remember { mutableIntStateOf(initial?.style ?: 0) }
@@ -486,7 +487,7 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
         id = initial?.id ?: 0L,
         title = title.trim().ifEmpty { "示例" }, date = date, repeat = repeat,
         book = book.trim().ifEmpty { "生活" }, pinned = pinned,
-        lunar = lunar && repeat == Repeat.YEARLY, remind = remind, theme = theme, bg = bg,
+        lunar = lunar && repeat == Repeat.YEARLY, remind = remind, remindMinute = remindMinute, theme = theme, bg = bg,
         style = style, accent = accent, cardImg = cardImg
     )
 
@@ -499,7 +500,7 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
                 id = initial?.id ?: System.currentTimeMillis(),
                 title = title.trim(), date = date, repeat = repeat,
                 book = book.trim().ifEmpty { "生活" }, pinned = pinned,
-                lunar = lunar && repeat == Repeat.YEARLY, remind = remind, theme = theme, bg = bg,
+                lunar = lunar && repeat == Repeat.YEARLY, remind = remind, remindMinute = remindMinute, theme = theme, bg = bg,
                 style = style, accent = accent, cardImg = if (style == STYLE_PHOTO) cardImg else null
             )
         )
@@ -567,10 +568,31 @@ fun EditScreen(initial: Event?, books: List<String>, onCancel: () -> Unit, onSav
                     })
                 }
             }
-            Section("提醒（09:00 推送；纪念日会提醒下一个周年 / 100 天这类里程碑）") {
+            Section("提醒（纪念日会提醒下一个周年 / 100 天这类里程碑）") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     REMIND_OPTIONS.forEach { (v, label) ->
                         FilterChip(selected = remind == v, onClick = { remind = v }, label = { Text(label) })
+                    }
+                }
+                if (remind >= 0) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(480 to "08:00", 540 to "09:00", 720 to "12:00", 1200 to "20:00").forEach { (v, label) ->
+                            FilterChip(selected = remindMinute == v, onClick = { remindMinute = v }, label = { Text(label) })
+                        }
+                    }
+                    if (!Reminders.canExact(ctx)) {
+                        Text(
+                            "未开启「闹钟和提醒」精确权限，提醒可能延迟。点这里去开启（vivo 还建议在设置里允许拾光自启动）",
+                            fontSize = 12.sp, color = Color(0xFFD0742A),
+                            modifier = Modifier.clickable {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                                            .setData(android.net.Uri.parse("package:" + ctx.packageName))
+                                    )
+                                }
+                            }
+                        )
                     }
                 }
             }

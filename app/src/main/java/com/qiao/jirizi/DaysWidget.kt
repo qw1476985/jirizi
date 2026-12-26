@@ -87,8 +87,7 @@ class DaysWidget : AppWidgetProvider() {
             if (m.getAppWidgetIds(ComponentName(ctx, DaysWidget::class.java)).isEmpty()) return
             val at = LocalDate.now().plusDays(1).atTime(0, 1)
                 .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            ctx.getSystemService(AlarmManager::class.java)
-                .setAndAllowWhileIdle(AlarmManager.RTC, at, midnightIntent(ctx))
+            Reminders.setAlarm(ctx.getSystemService(AlarmManager::class.java), at, midnightIntent(ctx))
         }
 
         fun render(ctx: Context, m: AppWidgetManager, id: Int) {

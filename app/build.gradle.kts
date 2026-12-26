@@ -22,7 +22,7 @@ android {
     }
     buildTypes {
         debug { signingConfig = signingConfigs.getByName("fixed") }
-        release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("fixed") }
+        release { isMinifyEnabled = true; isShrinkResources = true; signingConfig = signingConfigs.getByName("fixed") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -43,4 +43,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
